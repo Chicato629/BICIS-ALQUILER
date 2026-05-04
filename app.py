@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 
 st.set_page_config(page_title="Predicción de Movilidad", layout="wide")
 st.title("🚲 Modelo Predictivo: Demanda de Bicicletas Públicas")
-st.markdown("Modelo de **Regresión Lineal Múltiple con Ingeniería de Características** (Tramos horarios y relaciones no lineales).")
+st.markdown("Modelo de **Regresión Lineal Múltiple con Feature Engineering** (Variables Dummy para extremos climáticos y tramos horarios).")
 
 @st.cache_resource
 def entrenar_modelo():
@@ -14,24 +14,24 @@ def entrenar_modelo():
     df['temp_celsius'] = df['temp'] * 41
     df['humedad_pct'] = df['hum'] * 100
     df['viento_kmh'] = df['windspeed'] * 67
-
-    # --- INGENIERÍA DE CARACTERÍSTICAS ---
-    # 1. Temperatura al cuadrado (penaliza extremos creando una curva)
-    df['temp_cuadrada'] = df['temp_celsius'] ** 2
-
+    
+    # --- INGENIERÍA DE CARACTERÍSTICAS AVANZADA ---
+    # 1. Variables Dummy para Extremos Climáticos (Los "Tramos" de temperatura)
+    df['frio_extremo'] = (df['temp_celsius'] < 12).astype(int)  # 1 si es menor de 12º, 0 si no
+    df['calor_extremo'] = (df['temp_celsius'] > 28).astype(int) # 1 si es mayor de 28º, 0 si no
+    
     # 2. Tramos horarios (0: Valle/Noche, 1: Medio, 2: Hora Punta)
     def asignar_tramo(h):
-        if h in [7, 8, 9, 17, 18, 19]: return 2 # Punta
-        elif 10 <= h <= 16: return 1 # Medio
-        else: return 0 # Noche
-
+        if h in [7, 8, 9, 17, 18, 19]: return 2
+        elif 10 <= h <= 16: return 1
+        else: return 0
     df['tramo_hora'] = df['hr'].apply(asignar_tramo)
-    # ---------------------------------------
+    # -----------------------------------------------
 
-    # Nuevas variables independientes (X)
-    X = df[['temp_celsius', 'temp_cuadrada', 'humedad_pct', 'viento_kmh', 'tramo_hora', 'workingday']]
-    y = df['cnt']
-
+    # Nuestras nuevas variables independientes
+    X = df[['temp_celsius', 'frio_extremo', 'calor_extremo', 'humedad_pct', 'viento_kmh', 'tramo_hora', 'workingday']]
+    y = df['cnt'] 
+    
     modelo = LinearRegression()
     modelo.fit(X, y)
     return modelo
@@ -46,38 +46,39 @@ hora_input = st.sidebar.slider("Hora del día (0-23)", 0, 23, 14, 1)
 dia_laborable = st.sidebar.selectbox("¿Día laborable?", options=[1, 0])
 
 # --- PROCESAR INPUTS DEL USUARIO ---
-temp_cuadrada_input = temp_input ** 2
+# Activamos las "alarmas" si el usuario mueve el slider a extremos
+frio_actual = 1 if temp_input < 12 else 0
+calor_actual = 1 if temp_input > 28 else 0
 
 def obtener_tramo_actual(h):
     if h in [7, 8, 9, 17, 18, 19]: return 2
     elif 10 <= h <= 16: return 1
     else: return 0
-
 tramo_actual = obtener_tramo_actual(hora_input)
 
-# Array en el mismo orden exacto que la nueva variable X
-datos_actuales = np.array([[temp_input, temp_cuadrada_input, hum_input, viento_input, tramo_actual, dia_laborable]])
+# Pasamos los datos al modelo
+datos_actuales = np.array([[temp_input, frio_actual, calor_actual, hum_input, viento_input, tramo_actual, dia_laborable]])
 prediccion_cruda = modelo.predict(datos_actuales)[0]
 demanda_final = max(0, int(prediccion_cruda))
 
 col1, col2 = st.columns([1, 1.5])
 with col1:
     st.metric(label="Bicicletas necesarias en la calle", value=f"{demanda_final} 🚲")
-
+    
     st.markdown("---")
-    st.markdown("**Ecuación del Modelo:**")
-    st.latex(r"Y = \beta_0 + \beta_1(T) - \beta_2(T^2) + \dots")
+    st.markdown("**Ecuación del Modelo (Ajustada):**")
+    st.latex(r"Y = \beta_0 + \beta_1(Temp) + \beta_2(EsFrío) + \beta_3(EsCalor) \dots")
 
 with col2:
-    st.markdown("Impacto de cada variable en tiempo real:")
+    st.markdown("Impacto detallado por variable:")
     impactos = modelo.coef_ * datos_actuales[0]
-
-    # Agrupamos el impacto de la temperatura normal y la cuadrada para la gráfica
-    impacto_temp_total = impactos[0] + impactos[1]
-
-    impactos_grafica = [impacto_temp_total, impactos[2], impactos[3], impactos[4], impactos[5]]
-    etiquetas = ['Clima (Temp + Curva)', 'Humedad', 'Viento', 'Tramo Horario', 'Día Laborable']
-
+    
+    # Agrupamos el efecto de la temperatura base y restamos las penalizaciones si existen
+    impacto_temp_efectiva = impactos[0] + impactos[1] + impactos[2]
+    
+    impactos_grafica = [impacto_temp_efectiva, impactos[3], impactos[4], impactos[5], impactos[6]]
+    etiquetas = ['Temp. Efectiva (Con penalización)', 'Humedad', 'Viento', 'Tramo Horario', 'Día Laborable']
+    
     fig, ax = plt.subplots(figsize=(7, 3.5))
     colores = ['#2ecc71' if x > 0 else '#e74c3c' for x in impactos_grafica]
     ax.barh(etiquetas, impactos_grafica, color=colores)
