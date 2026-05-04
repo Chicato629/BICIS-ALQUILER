@@ -46,7 +46,7 @@ hora_input = st.sidebar.slider("Hora del día (0-23)", 0, 23, 14, 1)
 dia_laborable = st.sidebar.selectbox("¿Día laborable?", options=[1, 0])
 
 # --- PROCESAR INPUTS DEL USUARIO ---
-# Activamos las "alarmas" si el usuario mueve el slider a extremos
+# --- PROCESAR INPUTS DEL USUARIO ---
 frio_actual = 1 if temp_input < 12 else 0
 calor_actual = 1 if temp_input > 28 else 0
 
@@ -56,28 +56,37 @@ def obtener_tramo_actual(h):
     else: return 0
 tramo_actual = obtener_tramo_actual(hora_input)
 
-# Pasamos los datos al modelo
+# 1. Predicción pura del Modelo de Machine Learning
 datos_actuales = np.array([[temp_input, frio_actual, calor_actual, hum_input, viento_input, tramo_actual, dia_laborable]])
-prediccion_cruda = modelo.predict(datos_actuales)[0]
-demanda_final = max(0, int(prediccion_cruda))
+prediccion_ml = modelo.predict(datos_actuales)[0]
+
+# 2. CAPA DE REGLAS DE NEGOCIO (Post-procesamiento)
+# Si hace más de 32ºC, forzamos una caída de la demanda por "Alerta de Salud Pública"
+penalizacion_negocio = 0
+if temp_input >= 32:
+    penalizacion_negocio = -(prediccion_ml * 0.40) # Restamos el 40% de las bicis
+elif temp_input >= 28:
+    penalizacion_negocio = -(prediccion_ml * 0.15) # Restamos el 15% de las bicis
+
+prediccion_final = prediccion_ml + penalizacion_negocio
+demanda_final = max(0, int(prediccion_final))
 
 col1, col2 = st.columns([1, 1.5])
 with col1:
     st.metric(label="Bicicletas necesarias en la calle", value=f"{demanda_final} 🚲")
     
     st.markdown("---")
-    st.markdown("**Ecuación del Modelo (Ajustada):**")
-    st.latex(r"Y = \beta_0 + \beta_1(Temp) + \beta_2(EsFrío) + \beta_3(EsCalor) \dots")
+    st.markdown("**Ecuación del Modelo (ML + Reglas):**")
+    st.latex(r"Y = \text{Predicción ML} - \text{Penalización}")
 
 with col2:
     st.markdown("Impacto detallado por variable:")
-    impactos = modelo.coef_ * datos_actuales[0]
+    impactos_ml = modelo.coef_ * datos_actuales[0]
+    impacto_temp_efectiva = impactos_ml[0] + impactos_ml[1] + impactos_ml[2]
     
-    # Agrupamos el efecto de la temperatura base y restamos las penalizaciones si existen
-    impacto_temp_efectiva = impactos[0] + impactos[1] + impactos[2]
-    
-    impactos_grafica = [impacto_temp_efectiva, impactos[3], impactos[4], impactos[5], impactos[6]]
-    etiquetas = ['Temp. Efectiva (Con penalización)', 'Humedad', 'Viento', 'Tramo Horario', 'Día Laborable']
+    # Añadimos nuestra Regla de Negocio a la gráfica para que sea transparente
+    impactos_grafica = [impacto_temp_efectiva, impactos_ml[3], impactos_ml[4], impactos_ml[5], penalizacion_negocio]
+    etiquetas = ['Clima (Modelo ML)', 'Humedad', 'Viento', 'Tramo Horario', 'Regla Negocio (Calor Extremo)']
     
     fig, ax = plt.subplots(figsize=(7, 3.5))
     colores = ['#2ecc71' if x > 0 else '#e74c3c' for x in impactos_grafica]
